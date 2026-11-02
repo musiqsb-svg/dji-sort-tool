@@ -22,6 +22,7 @@
   <b><a href="https://github.com/musiqsb-svg/dji-sort-tool/releases/download/v1.3/DJISortTool-1.3.zip">최신 버전 내려받기 (v1.3 · zip · 417KB)</a></b>
   &nbsp;·&nbsp; <a href="https://github.com/musiqsb-svg/dji-sort-tool/releases">모든 버전</a>
   &nbsp;·&nbsp; <a href="#사용법">사용법</a>
+  &nbsp;·&nbsp; <a href="https://www.youtube.com/watch?v=9Xif-PWp4g0">사용법 영상</a>
   &nbsp;·&nbsp; <a href="#자주-묻는-질문">자주 묻는 질문</a>
 </p>
 
@@ -102,6 +103,12 @@
 설치하면 시작 메뉴에 프로그램이 생깁니다. 바탕화면 아이콘과 폴더 우클릭 메뉴는 설치 화면에서 끌 수 있습니다.
 
 ## 사용법
+
+유튜브 사용법 영상으로 사용 방법을 볼 수 있습니다.
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=9Xif-PWp4g0"><img src="https://img.youtube.com/vi/9Xif-PWp4g0/maxresdefault.jpg" width="560" alt="사용법 영상: DJI 영상 파일 자동 정리 프로그램 (유튜브 이중필름)"></a>
+</p>
 
 > [!CAUTION]
 > **Premiere로 가져오기 전에 정리하세요.**
