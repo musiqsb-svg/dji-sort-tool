@@ -36,7 +36,8 @@ namespace DJISortTool
             };
             try {
                 if (args.Length == 2 && args[0] == "--replica") Replica(args[1]);
-                else { CardCopy(); MidnightAndLeftovers(); LooseFiles(); DcimOnly(); MergeSameDay(); SizeFormat(); Guards(); JunkLeftovers(); LockedMisc(); }
+                else { CardCopy(); MidnightAndLeftovers(); LooseFiles(); DcimOnly(); MergeSameDay(); SizeFormat(); Guards(); JunkLeftovers(); LockedMisc();
+                       LiftOut(); LiftOutBlocked(); LiftOutWhileOpen(); }
             } finally {
                 try { Directory.Delete(temp, true); } catch (Exception) { }
             }
@@ -73,7 +74,7 @@ namespace DJISortTool
             Check(s.Unhandled.Count == 0, "썸네일은 정리 규칙 없는 파일로 세지 않음");
 
             Check(Organizer.PreviewName(s.Days["260823"], true) == "260823_DATA_1M", "미리보기에 용량 붙은 폴더 이름");
-            var r = Organizer.Run(s, true, true, null);
+            var r = Organizer.Run(s, true, true, false, null);
             Check(r.Moved.Count == 12 && r.Failed == 0 && r.Skipped == 0, "12개 옮김");
             Check(r.Verified == 12 && r.VerifyFailed == 0 && r.VerifiedBytes == 12, "정리 후 확인: 12개 · 12바이트 그대로");
             Check(r.FinalNames["260823"] == "260823_DATA_1M" && r.Renamed.Count == 3 && r.RenamedExisting.Count == 0, "날짜 폴더 3개에 용량 붙임");
@@ -116,7 +117,7 @@ namespace DJISortTool
             Check(s.Unhandled.Count == 2, "SRT·OSV는 그대로 둠: " + s.Unhandled.Count);
             Check(s.Conflicts == 1, "같은 이름 1개 미리 알림");
 
-            var r = Organizer.Run(s, true, true, null);
+            var r = Organizer.Run(s, true, true, false, null);
             Check(r.Moved.Count == 2 && r.Skipped == 1, "2개 옮기고 1개 건너뜀");
             string why;
             Check(r.Kept.SequenceEqual(new[] { "MISC" }) && File.Exists(Path.Combine(root, @"MISC\메모.txt")), "사용자 파일이 든 MISC는 남김");
@@ -132,7 +133,7 @@ namespace DJISortTool
             string root = Dir("loose");
             Clip(root, "DJI_20260907120000_0100_D", lrf: true, aac: false);
             var s = Organizer.Scan(root);
-            var r = Organizer.Run(s, true, true, null);
+            var r = Organizer.Run(s, true, true, false, null);
             Check(r.Moved.Count == 2, "2개 옮김");
             Check(Exists(root, @"260907_DATA_1M\260907_Proxy\DJI_20260907120000_0100_D_Proxy.MP4"), "넣은 폴더 안에 날짜 폴더");
             Check(Directory.Exists(root), "넣은 폴더 자체는 그대로");
@@ -145,7 +146,7 @@ namespace DJISortTool
             string root = Path.Combine(Dir("dcimonly"), "DCIM");
             Clip(Path.Combine(root, "DJI_001"), "DJI_20260912080000_0200_D", lrf: true, aac: true);
             Touch(Path.Combine(root, "MISC"), ".dropbox.device");
-            var r = Organizer.Run(Organizer.Scan(root), true, true, null);
+            var r = Organizer.Run(Organizer.Scan(root), true, true, false, null);
             Check(r.Moved.Count == 3 && !Directory.Exists(Path.Combine(root, "MISC")), "3개 옮기고 .dropbox.device만 있던 DCIM\\MISC 정리");
             Check(Exists(root, @"260912_DATA_1M\260912_Footage\DJI_20260912080000_0200_D.MP4"), "DCIM 안에 날짜 폴더");
             Check(!Directory.Exists(Path.Combine(root, "DJI_001")), "비게 된 DJI_001 정리");
@@ -157,14 +158,14 @@ namespace DJISortTool
             Console.WriteLine("[같은 날짜 추가 정리]");
             string root = Dir("merge");
             Sized(Path.Combine(root, @"DCIM\DJI_001"), "DJI_20260910100000_0300_D.MP4", 2);
-            var r1 = Organizer.Run(Organizer.Scan(root), true, true, null);
+            var r1 = Organizer.Run(Organizer.Scan(root), true, true, false, null);
             Check(r1.FinalNames["260910"] == "260910_DATA_2M", "첫 카드: 260910_DATA_2M");
 
             Sized(Path.Combine(root, "두번째 카드"), "DJI_20260910110000_0301_D.MP4", 3);
             var s2 = Organizer.Scan(root);
             Check(s2.Days["260910"].Existed && s2.Days["260910"].Name == "260910_DATA_2M", "기존 폴더를 찾아 합칠 준비");
             Check(Organizer.PreviewName(s2.Days["260910"], true) == "260910_DATA_5M", "미리보기: 합친 뒤 260910_DATA_5M");
-            var r2 = Organizer.Run(s2, true, true, null);
+            var r2 = Organizer.Run(s2, true, true, false, null);
             Check(r2.FinalNames["260910"] == "260910_DATA_5M" && r2.RenamedExisting.Count == 1, "합치고 용량 갱신 (기존 폴더 이름 바뀜 알림)");
             Check(Exists(root, @"260910_DATA_5M\260910_Footage\DJI_20260910100000_0300_D.MP4") &&
                   Exists(root, @"260910_DATA_5M\260910_Footage\DJI_20260910110000_0301_D.MP4"), "두 카드 파일이 한 폴더에");
@@ -216,7 +217,7 @@ namespace DJISortTool
             Touch(Path.Combine(root, "MISC"), ".DS_Store");
             var s = Organizer.Scan(root);
             Check(s.Items.Count == 3 && s.Unhandled.Count == 0, "._DJI_…MP4·@eaDir 썸네일은 정리 대상으로 세지 않음: " + s.Items.Count + " · " + s.Unhandled.Count);
-            var r = Organizer.Run(s, true, true, null);
+            var r = Organizer.Run(s, true, true, false, null);
             var left = Directory.GetFileSystemEntries(root).Select(Path.GetFileName).OrderBy(x => x).ToList();
             Check(left.SequenceEqual(new[] { "260920_DATA_1M" }), "날짜 폴더만 남음: " + string.Join(", ", left));
             Check(r.Trashed.SequenceEqual(new[] { "MISC" }) && r.Kept.Count == 0, "MISC(썸네일 + .DS_Store)는 휴지통으로");
@@ -230,10 +231,82 @@ namespace DJISortTool
             Clip(Path.Combine(root, @"DCIM\DJI_001"), "DJI_20260921090000_0600_D", lrf: true, aac: false);
             Touch(Path.Combine(root, @"MISC\THM\DJI_001"), "DJI_20260921090000_0600_D.THM");
             using (var h = CreateFile(Path.Combine(root, @"MISC\THM"), 0x1, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
-                var r = Organizer.Run(Organizer.Scan(root), true, true, null);
+                var r = Organizer.Run(Organizer.Scan(root), true, true, false, null);
                 Check(r.TrashFailed.SequenceEqual(new[] { "MISC" }) && r.Kept.Count == 0, "MISC는 '휴지통으로 보내지 못함': " + string.Join(",", r.TrashFailed));
                 Check(r.Moved.Count == 2 && !Directory.Exists(Path.Combine(root, "DCIM")), "영상은 정리하고 비게 된 DCIM도 정리");
             }
+        }
+
+        // 날짜 폴더를 복사한 폴더 밖으로 꺼내기: 새 폴더\260823_DATA_1M → 새 폴더 옆. 빈 새 폴더는 지우고, 되돌리면 원래대로
+        static void LiftOut()
+        {
+            Console.WriteLine("[날짜 폴더를 복사한 폴더 밖으로 꺼내기]");
+            string outside = Dir("lift"), root = Path.Combine(outside, "새 폴더");
+            string clips = Path.Combine(root, @"DCIM\DJI_001");
+            Clip(clips, "DJI_20260823135545_0039_D", lrf: true, aac: true);
+            Clip(clips, "DJI_20260825101010_0041_D", lrf: true, aac: false);
+            Touch(Path.Combine(root, @"MISC\THM\DJI_001"), "DJI_20260823135545_0039_D.THM");
+            Touch(root, "Thumbs.db");
+            var before = Snapshot(root);
+            string cwd = Environment.CurrentDirectory;
+            Environment.CurrentDirectory = root;   // 폴더 바탕에서 우클릭으로 연 경우: 프로그램이 복사한 폴더를 현재 폴더로 잡고 있음
+            try {
+                var r = Organizer.Run(Organizer.Scan(root), true, true, true, null);
+                Check(r.Lifted.SequenceEqual(new[] { "260823_DATA_1M", "260825_DATA_1M" }) && r.LiftBlocked.Count == 0 && r.LiftFailed.Count == 0,
+                      "날짜 폴더 2개를 꺼냄: " + string.Join(", ", r.Lifted));
+                Check(Exists(outside, @"260823_DATA_1M\260823_Footage\DJI_20260823135545_0039_D.MP4") &&
+                      Exists(outside, @"260825_DATA_1M\260825_Proxy\DJI_20260825101010_0041_D_Proxy.MP4"), "복사한 폴더 옆에 날짜 폴더");
+                Check(r.FinalDirs["260823"] == Path.Combine(outside, "260823_DATA_1M") && r.Renamed.Count == 2, "용량 붙이기와 꺼내기를 폴더마다 한 번에");
+                Check(r.RootRemoved && !Directory.Exists(root), "빈 복사한 폴더는 지움 (Thumbs.db만 남은 경우 포함)");
+                Check(r.Verified == 5 && r.VerifyFailed == 0, "정리 후 확인: 꺼낸 위치에서 5개");
+
+                var u = Organizer.Undo(r);
+                var left = Directory.GetFileSystemEntries(outside).Select(Path.GetFileName).ToList();
+                Check(u.Restored == 5 && u.Failed == 0 && left.SequenceEqual(new[] { "새 폴더" }), "되돌리면 밖에 날짜 폴더가 남지 않음: " + string.Join(", ", left));
+                var after = Snapshot(root);
+                Check(before.Where(p => !p.StartsWith("MISC") && !IsJunkPath(p)).All(after.Contains) && after.Except(before).Count() == 0,
+                      "되돌리면 복사한 폴더와 파일이 원래대로 (휴지통으로 보낸 MISC·찌꺼기만 빠짐)");
+            } finally { Environment.CurrentDirectory = cwd; }
+        }
+
+        // 꺼내지 않는 경우: 밖에 같은 이름이 있으면 그 날짜 폴더는 그대로. 남은 파일이 있으면 복사한 폴더를 지우지 않음
+        static void LiftOutBlocked()
+        {
+            Console.WriteLine("[꺼내기 · 밖에 같은 이름 · 남은 파일]");
+            string outside = Dir("liftblocked"), root = Path.Combine(outside, "새 폴더");
+            string clips = Path.Combine(root, @"DCIM\DJI_001");
+            Clip(clips, "DJI_20260823135545_0039_D", lrf: false, aac: false);
+            Clip(clips, "DJI_20260825101010_0041_D", lrf: false, aac: false);
+            Touch(clips, "DJI_20260825101010_0041_D.SRT");                        // 정리 규칙이 없는 파일 → 복사한 폴더에 남음
+            Touch(Path.Combine(outside, "260823_DATA_1M"), "다른 카드.txt");      // 밖에 같은 이름의 폴더
+            var r = Organizer.Run(Organizer.Scan(root), true, true, true, null);
+            Check(r.Lifted.SequenceEqual(new[] { "260825_DATA_1M" }) && r.LiftBlocked.SequenceEqual(new[] { "260823_DATA_1M" }) && r.LiftFailed.Count == 0,
+                  "같은 이름이 없는 날짜 폴더만 꺼냄");
+            Check(Exists(root, @"260823_DATA_1M\260823_Footage\DJI_20260823135545_0039_D.MP4") &&
+                  Directory.GetFileSystemEntries(Path.Combine(outside, "260823_DATA_1M")).Length == 1, "밖의 같은 이름 폴더에 합치지 않고 제자리에 둠");
+            Check(!r.RootRemoved && Exists(root, @"DCIM\DJI_001\DJI_20260825101010_0041_D.SRT"), "남은 파일이 있는 복사한 폴더는 그대로");
+            Check(r.Verified == 2 && r.VerifyFailed == 0, "정리 후 확인 2개 (꺼낸 폴더 · 제자리 폴더)");
+            var u = Organizer.Undo(r);
+            Check(u.Restored == 2 && Exists(root, @"DCIM\DJI_001\DJI_20260825101010_0041_D.MP4") && !Directory.Exists(Path.Combine(outside, "260825_DATA_1M")) &&
+                  Exists(outside, @"260823_DATA_1M\다른 카드.txt"), "되돌리면 원래대로 · 밖에 있던 폴더는 그대로");
+        }
+
+        // 탐색기 창이 복사한 폴더를 열고 있어도 날짜 폴더를 꺼내고 빈 폴더를 지움. 용량을 붙이지 않으면 이름은 그대로
+        static void LiftOutWhileOpen()
+        {
+            Console.WriteLine("[꺼내기 · 탐색기가 복사한 폴더를 열고 있음]");
+            string outside = Dir("liftopen"), root = Path.Combine(outside, "새 폴더");
+            Clip(Path.Combine(root, @"DCIM\DJI_001"), "DJI_20260907120000_0100_D", lrf: true, aac: false);
+            RunResult r;
+            using (var h = CreateFile(root, 0x1, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+                r = Organizer.Run(Organizer.Scan(root), true, false, true, null);
+                Check(r.Lifted.SequenceEqual(new[] { "260907_DATA" }) && Exists(outside, @"260907_DATA\260907_Footage\DJI_20260907120000_0100_D.MP4"),
+                      "날짜 폴더를 꺼냄 (이름 그대로 260907_DATA)");
+                Check(r.RootRemoved && r.Verified == 2, "복사한 폴더 지움 · 확인 2개");
+            }
+            Check(!Directory.Exists(root), "탐색기가 놓으면 복사한 폴더가 남지 않음");
+            var u = Organizer.Undo(r);
+            Check(u.Restored == 2 && Exists(root, @"DCIM\DJI_001\DJI_20260907120000_0100_D.LRF") && !Directory.Exists(Path.Combine(outside, "260907_DATA")), "되돌리면 원래대로");
         }
 
         [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
@@ -268,7 +341,7 @@ namespace DJISortTool
             Console.WriteLine("    LRF 없는 원본: " + string.Join(", ", s.NoProxy) + "   그대로 둘 파일: " + s.Unhandled.Count + "   같은 이름: " + s.Conflicts);
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var r = Organizer.Run(s, true, true, null);
+            var r = Organizer.Run(s, true, true, false, null);
             Console.WriteLine(string.Format("    정리 {0:N2}초: 옮김 {1} · 건너뜀 {2} · 실패 {3} · 휴지통 {4}", sw.Elapsed.TotalSeconds, r.Moved.Count, r.Skipped, r.Failed, r.Trashed.Count));
             Check(r.Moved.Count == s.Items.Count && r.Failed == 0, "전부 옮김");
             Check(r.Verified == r.Moved.Count && r.VerifyFailed == 0, "정리 후 확인: " + r.Verified + "개 제자리·같은 크기");
