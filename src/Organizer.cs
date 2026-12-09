@@ -12,6 +12,8 @@
 //  - 같은 이름이 이미 있으면 덮어쓰지 않고 건너뜀
 //  - (옵션) 정리 후 날짜 폴더 이름 끝에 용량:  260823_DATA_61.2G
 //    같은 날짜 폴더가 이미 있으면 거기에 합치고 용량을 갱신
+//  - 날짜 폴더 이름의 DATA 자리는 화면에서 바꿀 수 있음 (기본 DATA):  260823_제주촬영_61.2G
+//    같은 날짜라도 이름이 다르면 다른 폴더. 이름을 바꿔 정리한 폴더도 다시 훑지 않음
 //  - (옵션) 정리 후 날짜 폴더를 복사한 폴더 밖(바로 위 폴더)으로 꺼냄:  새 폴더\260823_DATA → 새 폴더 옆의 260823_DATA
 //    밖에 같은 이름이 있으면 꺼내지 않음. 꺼낸 뒤 복사한 폴더가 비면 지움. 되돌리기 가능
 //  - 정리 후 옮긴 파일이 모두 제자리에 같은 크기로 있는지 확인
@@ -34,6 +36,7 @@ namespace DJISortTool
     class PlanItem
     {
         public string Source;
+        public string Rel;     // 날짜 폴더 안의 위치 (260823_Footage\DJI_….MP4)
         public string Dest;    // 옮길 위치 (용량을 붙이기 전 폴더 이름 기준)
         public string Final;   // 정리가 끝난 뒤 실제 위치 (용량을 붙였으면 바뀐 폴더 이름 기준)
         public string Day;     // yyMMdd
@@ -41,10 +44,11 @@ namespace DJISortTool
         public long Size;
     }
 
-    // 날짜 폴더 하나 (yymmdd_DATA 또는 이미 용량을 붙인 yymmdd_DATA_61.2G)
+    // 날짜 폴더 하나 (yymmdd_DATA 또는 이미 용량을 붙인 yymmdd_DATA_61.2G. DATA 자리는 화면에서 바꾼 이름일 수 있음)
     class DayFolder
     {
         public string Day;
+        public string Label;           // 촬영일 뒤에 붙는 이름 (기본 DATA)
         public string Name;            // 지금 이름. 없으면 새로 만들 yymmdd_DATA
         public bool Existed;           // 정리 전부터 있던 폴더인지 (이번 파일을 합침)
         public long ExistingBytes;     // 정리 전부터 있던 용량
@@ -54,6 +58,7 @@ namespace DJISortTool
     class ScanResult
     {
         public string Root;
+        public string Label = Organizer.DefaultLabel;         // 날짜 폴더 이름의 DATA 자리 (Relabel로 바꿈)
         public string Error;                                  // 정리할 수 없는 폴더면 그 이유
         public List<PlanItem> Items = new List<PlanItem>();
         public Dictionary<string, DayFolder> Days = new Dictionary<string, DayFolder>();
@@ -95,6 +100,12 @@ namespace DJISortTool
         static readonly Regex NameTime   = new Regex(@"^DJI_(\d{14})", RegexOptions.IgnoreCase);
         static readonly Regex NameNumber = new Regex(@"^DJI_\d{14}_(\d{4})", RegexOptions.IgnoreCase);
         static readonly Regex DataDir    = new Regex(@"^(\d{6})_DATA(_\d+(\.\d+)?[MGT])?$", RegexOptions.IgnoreCase);
+        // 이름을 바꾼 날짜 폴더(260823_제주촬영_61.2G)를 알아보는 데 씀: 그 안에 같은 촬영일의 하위 폴더(260823_Footage 등)가 있음
+        static readonly Regex DayDir     = new Regex(@"^(\d{6})_.+$");
+        static readonly Regex DaySub     = new Regex(@"^\d{6}_(Footage|Proxy|Audio|XML|Photo)$", RegexOptions.IgnoreCase);
+
+        public const string DefaultLabel = "DATA";   // 날짜 폴더 이름: 촬영일_DATA
+        public const int MaxLabel = 30;              // 바꾼 이름의 최대 글자 수 (경로가 너무 길어지지 않게)
 
         static readonly Dictionary<string, Kind> Kinds = new Dictionary<string, Kind>(StringComparer.OrdinalIgnoreCase) {
             { ".mp4", Kind.Footage }, { ".mov", Kind.Footage }, { ".lrf", Kind.Proxy }, { ".aac", Kind.Audio },
@@ -126,9 +137,10 @@ namespace DJISortTool
         }
 
         // ── 미리보기 ──────────────────────────────────────────────
-        public static ScanResult Scan(string path)
+        // label: 날짜 폴더 이름의 DATA 자리에 넣을 이름. 비우면 DATA
+        public static ScanResult Scan(string path, string label = null)
         {
-            var r = new ScanResult();
+            var r = new ScanResult { Label = CleanLabel(label) };
             DirectoryInfo dir;
             try { dir = new DirectoryInfo(path.Trim().Trim('"')); }
             catch (Exception) { r.Error = "폴더 경로를 읽을 수 없습니다."; return r; }
@@ -158,34 +170,16 @@ namespace DJISortTool
             var days = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var f in known) if (Kinds[f.Extension] == Kind.Footage) days[Key(f)] = ShotDay(f);
 
-            // 이미 있는 날짜 폴더 (전에 정리한 결과). 같은 날짜면 거기에 합침
-            var existing = new Dictionary<string, string>();
-            foreach (var d in dir.GetDirectories().OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase)) {
-                var m = DataDir.Match(d.Name);
-                if (m.Success && !existing.ContainsKey(m.Groups[1].Value)) existing[m.Groups[1].Value] = d.Name;
-            }
-
-            var lrf   = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var dests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var lrf = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var f in known) {
                 Kind k = Kinds[f.Extension];
                 string day;
                 if (!days.TryGetValue(Key(f), out day)) day = ShotDay(f);
-                DayFolder df;
-                if (!r.Days.TryGetValue(day, out df)) {
-                    string name0;
-                    df = existing.TryGetValue(day, out name0)
-                        ? new DayFolder { Day = day, Name = name0, Existed = true, ExistingBytes = FolderBytes(Path.Combine(r.Root, name0)) }
-                        : new DayFolder { Day = day, Name = day + "_DATA" };
-                    r.Days[day] = df;
-                }
                 string name = k == Kind.Proxy ? Path.GetFileNameWithoutExtension(f.Name) + "_Proxy.MP4" : f.Name;
-                string dest = Path.Combine(r.Root, df.Name, day + "_" + SubFolder(k), name);
-                if (File.Exists(dest) || !dests.Add(dest)) r.Conflicts++;
-                else df.PlannedBytes += f.Length;
                 if (k == Kind.Proxy) lrf.Add(Key(f));
-                r.Items.Add(new PlanItem { Source = f.FullName, Dest = dest, Day = day, Kind = k, Size = f.Length });
+                r.Items.Add(new PlanItem { Source = f.FullName, Rel = Path.Combine(day + "_" + SubFolder(k), name), Day = day, Kind = k, Size = f.Length });
             }
+            Relabel(r, r.Label);   // 날짜 폴더 이름과 옮길 위치
 
             // LRF를 만드는 카드인데 LRF가 없는 원본 (슬로모션·타임랩스 등에서는 안 생기는 것으로 보임)
             if (lrf.Count > 0) {
@@ -196,6 +190,65 @@ namespace DJISortTool
             }
             if (r.Items.Count == 0) r.Error = "정리할 수 있는 영상·사진이 없습니다.";
             return r;
+        }
+
+        // 날짜 폴더 이름(촬영일_이름)을 정하고 파일마다 옮길 위치를 계산
+        // 화면에서 이름을 바꾸면 폴더를 다시 훑지 않고 이것만 다시 함 (정리를 시작한 뒤에는 부르지 않음: 옮길 위치가 바뀜)
+        public static void Relabel(ScanResult r, string label)
+        {
+            r.Label = CleanLabel(label);
+            r.Days.Clear();
+            r.Conflicts = 0;
+            if (r.Root == null) return;
+
+            // 이미 있는 날짜 폴더 (전에 같은 이름으로 정리한 결과). 같은 날짜면 거기에 합침
+            var own = new Regex(@"^(\d{6})_" + Regex.Escape(r.Label) + @"(_\d+(\.\d+)?[MGT])?$", RegexOptions.IgnoreCase);
+            var existing = new Dictionary<string, string>();
+            try {
+                foreach (var d in new DirectoryInfo(r.Root).GetDirectories().OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase)) {
+                    var m = own.Match(d.Name);
+                    if (m.Success && !existing.ContainsKey(m.Groups[1].Value)) existing[m.Groups[1].Value] = d.Name;
+                }
+            } catch (Exception) { }
+
+            var dests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var it in r.Items) {
+                DayFolder df;
+                if (!r.Days.TryGetValue(it.Day, out df)) {
+                    string name0;
+                    df = existing.TryGetValue(it.Day, out name0)
+                        ? new DayFolder { Day = it.Day, Label = r.Label, Name = name0, Existed = true, ExistingBytes = FolderBytes(Path.Combine(r.Root, name0)) }
+                        : new DayFolder { Day = it.Day, Label = r.Label, Name = it.Day + "_" + r.Label };
+                    r.Days[it.Day] = df;
+                }
+                it.Dest = Path.Combine(r.Root, df.Name, it.Rel);
+                // 새로 만들 날짜 폴더에는 같은 이름이 있을 수 없으므로 파일을 묻지 않음 (이름을 칠 때마다 다시 계산해도 빠르게)
+                if ((df.Existed && File.Exists(it.Dest)) || !dests.Add(it.Dest)) r.Conflicts++;
+                else df.PlannedBytes += it.Size;
+            }
+        }
+
+        // 날짜 폴더 이름에 넣을 수 있게 다듬음: 폴더 이름에 쓸 수 없는 글자(\ / : * ? " < > |)를 빼고, 앞뒤 공백과 끝의 점을 뗌. 비면 DATA
+        public static string CleanLabel(string text)
+        {
+            var bad = Path.GetInvalidFileNameChars();
+            var sb = new StringBuilder();
+            foreach (char c in text ?? "") if (Array.IndexOf(bad, c) < 0) sb.Append(c);
+            string s = sb.ToString().Trim();
+            if (s.Length > MaxLabel) s = s.Substring(0, MaxLabel);
+            if (s.Length > 0 && char.IsHighSurrogate(s[s.Length - 1])) s = s.Substring(0, s.Length - 1);   // 잘린 이모지 반쪽
+            s = s.TrimEnd(' ', '.');   // Windows는 폴더 이름 끝의 공백·점을 떼어 버림 → 만든 이름과 달라지지 않게
+            return s.Length == 0 ? DefaultLabel : s;
+        }
+
+        // 이미 정리한 날짜 폴더인지: yymmdd_DATA(용량 포함), 또는 이름을 바꾼 날짜 폴더 (안에 같은 촬영일의 yymmdd_Footage 등이 있음)
+        static bool IsDayFolder(DirectoryInfo d)
+        {
+            if (DataDir.IsMatch(d.Name)) return true;
+            var m = DayDir.Match(d.Name);
+            if (!m.Success) return false;
+            try { return d.GetDirectories(m.Groups[1].Value + "_*").Any(s => DaySub.IsMatch(s.Name)); }
+            catch (Exception) { return false; }
         }
 
         // SD카드에서 바로 정리하면 복사본 없이 카드 파일을 옮기게 되므로 막음:
@@ -211,7 +264,7 @@ namespace DJISortTool
             return null;
         }
 
-        // 하위 폴더까지 파일 나열. 이미 정리한 결과(yymmdd_DATA)·카드 관리 폴더(MISC)·찌꺼기는 건너뜀
+        // 하위 폴더까지 파일 나열. 이미 정리한 결과(yymmdd_DATA, 이름을 바꾼 날짜 폴더)·카드 관리 폴더(MISC)·찌꺼기는 건너뜀
         static IEnumerable<FileInfo> Walk(DirectoryInfo root)
         {
             var stack = new Stack<DirectoryInfo>();
@@ -223,7 +276,7 @@ namespace DJISortTool
                 catch (Exception) { continue; }   // 권한 없는 폴더는 건너뜀
                 foreach (var f in files) if (!IsJunkFile(f.Name)) yield return f;
                 foreach (var s in subs) {
-                    if (DataDir.IsMatch(s.Name) || s.Name.Equals("MISC", StringComparison.OrdinalIgnoreCase) || JunkDirs.Contains(s.Name)) continue;
+                    if (s.Name.Equals("MISC", StringComparison.OrdinalIgnoreCase) || JunkDirs.Contains(s.Name) || IsDayFolder(s)) continue;
                     stack.Push(s);
                 }
             }
@@ -302,7 +355,7 @@ namespace DJISortTool
                 r.FinalNames[df.Day] = df.Name;
                 r.FinalDirs[df.Day] = from;
                 if (!r.Moved.Any(x => x.Day == df.Day)) continue;
-                string name = addSize ? SizedName(df.Day, FolderBytes(from)) : df.Name;
+                string name = addSize ? SizedName(df.Day, df.Label, FolderBytes(from)) : df.Name;
                 string to = Path.Combine(scan.Root, name);
                 bool rename = !name.Equals(df.Name, StringComparison.OrdinalIgnoreCase), lifted = false, blocked = false;
                 if (outside != null) {
@@ -351,12 +404,12 @@ namespace DJISortTool
             catch (Exception) { return 0; }
         }
 
-        public static string SizedName(string day, long bytes) { return day + "_DATA_" + FormatSize(bytes); }
+        public static string SizedName(string day, string label, long bytes) { return day + "_" + label + "_" + FormatSize(bytes); }
 
         // 미리보기에서 보여줄 최종 폴더 이름
         public static string PreviewName(DayFolder df, bool addSize)
         {
-            return addSize ? SizedName(df.Day, df.ExistingBytes + df.PlannedBytes) : df.Name;
+            return addSize ? SizedName(df.Day, df.Label, df.ExistingBytes + df.PlannedBytes) : df.Name;
         }
 
         // 탐색기 속성 창과 같은 1024 기준, 소수점 1자리 내림:  2.19G → 2.1G, 1GB 미만은 850M, 1TB 이상은 T

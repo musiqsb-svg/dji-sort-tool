@@ -37,7 +37,7 @@ namespace DJISortTool
             try {
                 if (args.Length == 2 && args[0] == "--replica") Replica(args[1]);
                 else { CardCopy(); MidnightAndLeftovers(); LooseFiles(); DcimOnly(); MergeSameDay(); SizeFormat(); Guards(); JunkLeftovers(); LockedMisc();
-                       LiftOut(); LiftOutBlocked(); LiftOutWhileOpen(); }
+                       LiftOut(); LiftOutBlocked(); LiftOutWhileOpen(); FolderLabel(); }
             } finally {
                 try { Directory.Delete(temp, true); } catch (Exception) { }
             }
@@ -307,6 +307,56 @@ namespace DJISortTool
             Check(!Directory.Exists(root), "탐색기가 놓으면 복사한 폴더가 남지 않음");
             var u = Organizer.Undo(r);
             Check(u.Restored == 2 && Exists(root, @"DCIM\DJI_001\DJI_20260907120000_0100_D.LRF") && !Directory.Exists(Path.Combine(outside, "260907_DATA")), "되돌리면 원래대로");
+        }
+
+        // 날짜 폴더 이름의 DATA 자리를 바꿔 정리: 260823_제주_1M. 같은 이름이면 기존 폴더에 합치고, 다른 이름이면 다른 폴더
+        static void FolderLabel()
+        {
+            Console.WriteLine("[날짜 폴더 이름 바꾸기]");
+            Check(Organizer.CleanLabel(null) == "DATA" && Organizer.CleanLabel("  ") == "DATA" && Organizer.CleanLabel("...") == "DATA", "이름을 비우면 DATA");
+            Check(Organizer.CleanLabel(" a/b\\c:d*e?f\"g<h>i|j. ") == "abcdefghij", "폴더 이름에 쓸 수 없는 글자 · 앞뒤 공백 · 끝의 점을 뺌");
+            Check(Organizer.CleanLabel(new string('가', 40)).Length == Organizer.MaxLabel, "이름은 " + Organizer.MaxLabel + "자까지");
+
+            string root = Dir("label");
+            Clip(Path.Combine(root, @"DCIM\DJI_001"), "DJI_20260823135545_0039_D", lrf: true, aac: false);
+            var before = Snapshot(root);
+            var s = Organizer.Scan(root, " 제주 촬영 ");
+            Check(s.Label == "제주 촬영" && s.Days["260823"].Name == "260823_제주 촬영", "촬영일 뒤에 바꾼 이름: " + s.Days["260823"].Name);
+            Check(Organizer.PreviewName(s.Days["260823"], true) == "260823_제주 촬영_1M", "미리보기에 용량까지: 260823_제주 촬영_1M");
+
+            // 화면에서 이름을 고침: 폴더를 다시 훑지 않고 옮길 위치만 바뀜
+            Organizer.Relabel(s, "제주");
+            Check(s.Days.Count == 1 && s.Items.Count == 2 && s.Items.All(x => x.Dest.StartsWith(Path.Combine(root, "260823_제주") + "\\")), "이름을 고치면 옮길 위치가 바뀜");
+            var r = Organizer.Run(s, true, true, false, null);
+            Check(r.Moved.Count == 2 && r.Verified == 2 && r.FinalNames["260823"] == "260823_제주_1M", "260823_제주_1M으로 정리: " + r.FinalNames["260823"]);
+            Check(Exists(root, @"260823_제주_1M\260823_Footage\DJI_20260823135545_0039_D.MP4") &&
+                  Exists(root, @"260823_제주_1M\260823_Proxy\DJI_20260823135545_0039_D_Proxy.MP4"), "원본·프록시가 바꾼 이름의 날짜 폴더에");
+            Check(Organizer.Scan(root).Error != null && Organizer.Scan(root, "제주").Error != null, "이름을 바꾼 날짜 폴더도 다시 넣으면 할 일 없음");
+
+            // 같은 날짜의 두 번째 카드
+            Sized(Path.Combine(root, "두번째 카드"), "DJI_20260823150000_0050_D.MP4", 3);
+            var s2 = Organizer.Scan(root, "제주");
+            Check(s2.Items.Count == 1 && s2.Days["260823"].Existed && s2.Days["260823"].Name == "260823_제주_1M", "같은 이름이면 기존 날짜 폴더에 합칠 준비");
+            Check(Organizer.PreviewName(s2.Days["260823"], true) == "260823_제주_3M", "미리보기: 합친 뒤 260823_제주_3M");
+            Organizer.Relabel(s2, null);
+            Check(!s2.Days["260823"].Existed && s2.Days["260823"].Name == "260823_DATA" && s2.Conflicts == 0, "다른 이름(DATA)이면 새 날짜 폴더");
+            var r2 = Organizer.Run(s2, true, true, false, null);
+            Check(r2.FinalNames["260823"] == "260823_DATA_3M" && r2.RenamedExisting.Count == 0 &&
+                  Directory.GetFiles(Path.Combine(root, "260823_제주_1M"), "*", SearchOption.AllDirectories).Length == 2, "이름이 다른 기존 날짜 폴더는 그대로");
+
+            var u2 = Organizer.Undo(r2);
+            var u = Organizer.Undo(r);
+            var after = Snapshot(root);
+            Check(u2.Restored == 1 && u.Restored == 2 && before.All(after.Contains) && !after.Any(p => p.StartsWith("260823_")), "되돌리면 날짜 폴더가 남지 않고 파일이 원래대로");
+
+            // 날짜 폴더를 복사한 폴더 밖으로 꺼내기 + 바꾼 이름
+            string outside = Dir("labellift"), inner = Path.Combine(outside, "새 폴더");
+            Clip(Path.Combine(inner, @"DCIM\DJI_001"), "DJI_20260907120000_0100_D", lrf: true, aac: false);
+            var r3 = Organizer.Run(Organizer.Scan(inner, "B롤"), true, true, true, null);
+            Check(r3.Lifted.SequenceEqual(new[] { "260907_B롤_1M" }) && r3.RootRemoved && Exists(outside, @"260907_B롤_1M\260907_Footage\DJI_20260907120000_0100_D.MP4"),
+                  "바꾼 이름으로 꺼냄: " + string.Join(", ", r3.Lifted));
+            var u3 = Organizer.Undo(r3);
+            Check(u3.Restored == 2 && Exists(inner, @"DCIM\DJI_001\DJI_20260907120000_0100_D.LRF") && !Directory.Exists(Path.Combine(outside, "260907_B롤_1M")), "되돌리면 원래대로");
         }
 
         [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
